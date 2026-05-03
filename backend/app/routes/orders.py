@@ -93,57 +93,140 @@ def create_recycle_order():
     current_user_id = get_jwt_identity()
     user = User.query.get(current_user_id)
     
+    if not user:
+        return jsonify({'error': '用户不存在'}), 404
+    
     data = request.get_json()
     books_data = data.get('books', [])
     shipping_address = data.get('shipping_address')
     
-    if not books_data:
+    if not books_data or len(books_data) == 0:
         return jsonify({'error': '请选择要回收的书籍'}), 400
     
+    if not shipping_address or not shipping_address.strip():
+        return jsonify({'error': '请填写收货地址'}), 400
+    
     total_amount = 0
-    order_items = []
+    order_items_data = []
+    processed_books = []
     
-    for book_data in books_data:
-        book = Book.query.get(book_data.get('book_id'))
-        if book:
-            book_price = BookPrice.query.filter_by(book_id=book.id).first()
-            if book_price:
-                estimated_price = book_price.estimated_price or (book_price.original_price * 0.4)
-                total_amount += estimated_price
+    try:
+        for book_data in books_data:
+            book_id = book_data.get('book_id')
+            isbn = book_data.get('isbn')
+            estimated_price = book_data.get('estimated_price')
+            original_price = book_data.get('original_price')
+            condition = book_data.get('condition', 'good')
+            
+            book = None
+            book_price = None
+            
+            if book_id:
+                book = Book.query.get(book_id)
+            
+            if not book and isbn:
+                book = Book.query.filter_by(isbn=isbn).first()
+            
+            if book:
+                book_price = BookPrice.query.filter_by(book_id=book.id).first()
+            
+            if estimated_price is not None and estimated_price > 0:
+                final_price = float(estimated_price)
+            elif book_price and book_price.estimated_price:
+                final_price = book_price.estimated_price
+            elif book_price and book_price.original_price:
+                final_price = book_price.original_price * 0.4
+            elif original_price:
+                final_price = float(original_price) * 0.4
+            else:
+                continue
+            
+            if not book:
+                if not isbn:
+                    continue
                 
-                order_items.append({
-                    'book_id': book.id,
-                    'price': estimated_price
-                })
-    
-    order_number = generate_order_number()
-    
-    order = Order(
-        order_number=order_number,
-        user_id=current_user_id,
-        order_type='recycle',
-        status='pending',
-        total_amount=total_amount,
-        shipping_address=shipping_address
-    )
-    
-    db.session.add(order)
-    db.session.commit()
-    
-    for item in order_items:
-        order_item = OrderItem(
-            order_id=order.id,
-            book_id=item['book_id'],
-            price=item['price']
+                book = Book(
+                    isbn=isbn,
+                    title=book_data.get('title', '未知书籍'),
+                    author=book_data.get('author'),
+                    publisher=book_data.get('publisher'),
+                    publish_date=book_data.get('publish_date'),
+                    category=book_data.get('category'),
+                    status='pending'
+                )
+                db.session.add(book)
+                db.session.flush()
+                
+                book_price = BookPrice(
+                    book_id=book.id,
+                    original_price=original_price or final_price,
+                    estimated_price=final_price,
+                    quality_condition=condition
+                )
+                db.session.add(book_price)
+            
+            if book and not book_price:
+                book_price = BookPrice(
+                    book_id=book.id,
+                    original_price=original_price or final_price,
+                    estimated_price=final_price,
+                    quality_condition=condition
+                )
+                db.session.add(book_price)
+            
+            total_amount += final_price
+            order_items_data.append({
+                'book_id': book.id,
+                'price': final_price
+            })
+            processed_books.append(book)
+        
+        if not order_items_data:
+            db.session.rollback()
+            return jsonify({'error': '没有有效的书籍可以回收'}), 400
+        
+        order_number = generate_order_number()
+        
+        order = Order(
+            order_number=order_number,
+            user_id=current_user_id,
+            order_type='recycle',
+            status='pending',
+            total_amount=round(total_amount, 2),
+            shipping_address=shipping_address.strip()
         )
-        db.session.add(order_item)
-    
-    db.session.commit()
-    
-    return jsonify({
-        'message': '回收订单创建成功',
-        'order': order.to_dict()
-    }), 201
+        
+        db.session.add(order)
+        db.session.flush()
+        
+        for item_data in order_items_data:
+            order_item = OrderItem(
+                order_id=order.id,
+                book_id=item_data['book_id'],
+                price=item_data['price']
+            )
+            db.session.add(order_item)
+        
+        db.session.commit()
+        
+        order_dict = order.to_dict()
+        order_dict['items'] = []
+        order_items = OrderItem.query.filter_by(order_id=order.id).all()
+        for item in order_items:
+            item_dict = item.to_dict()
+            book = Book.query.get(item.book_id)
+            if book:
+                item_dict['book'] = book.to_dict()
+            order_dict['items'].append(item_dict)
+        
+        return jsonify({
+            'message': '回收订单创建成功',
+            'order': order_dict
+        }), 201
+        
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'创建订单失败: {str(e)}'}), 500
 
 @bp.route('/purchase', methods=['POST'])
 @jwt_required()

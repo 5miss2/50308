@@ -186,10 +186,30 @@ const submitOrder = async () => {
     return
   }
 
+  const hasValidBook = recycleList.value.some(item => {
+    return (item.isbn && item.estimated_price > 0) || (item.id && item.estimated_price > 0)
+  })
+
+  if (!hasValidBook) {
+    ElMessage.warning('没有有效的书籍信息，请检查书籍列表')
+    return
+  }
+
   submitting.value = true
   try {
     const orderData = {
-      books: recycleList.value.map(item => ({ book_id: item.id })),
+      books: recycleList.value.map(item => ({
+        book_id: item.id || null,
+        isbn: item.isbn || '',
+        title: item.title || '',
+        author: item.author || '',
+        publisher: item.publisher || '',
+        publish_date: item.publish_date || '',
+        category: item.category || '',
+        original_price: item.original_price || 0,
+        estimated_price: item.estimated_price || 0,
+        condition: item.condition || 'good'
+      })),
       shipping_address: `${addressForm.name} ${addressForm.phone} ${addressForm.address}`
     }
 

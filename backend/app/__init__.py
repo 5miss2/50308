@@ -1,9 +1,10 @@
-from flask import Flask
+from flask import Flask, render_template, send_from_directory
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_jwt_extended import JWTManager
 from flask_cors import CORS
 from config import Config
+import os
 
 db = SQLAlchemy()
 migrate = Migrate()
@@ -16,7 +17,17 @@ def create_app(config_class=Config):
     db.init_app(app)
     migrate.init_app(app, db)
     jwt.init_app(app)
-    CORS(app)
+    CORS(app, supports_credentials=True, resources={
+        r"/api/*": {"origins": "*"}
+    })
+    
+    @app.route('/')
+    def index():
+        return send_from_directory('static', 'demo.html')
+    
+    @app.route('/demo')
+    def demo():
+        return send_from_directory('static', 'demo.html')
     
     from app.routes import auth, books, orders, users
     app.register_blueprint(auth.bp, url_prefix='/api/auth')
